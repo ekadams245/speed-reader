@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One-Word Speed Reader</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  /* Layout idea: one column; the reading stage is the page, controls sit under it, source text last. */
+  :root {
+    --bg: #eaf1f6;
+    --surface: #fbfdfe;
+    --ink: #15212d;
+    --muted: #586979;
+    --line: #cbd7e1;
+    --accent: #c9311d;
+    --font-body: "Atkinson Hyperlegible", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, Consolas, monospace;
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0f151b;
+      --surface: #172029;
+      --ink: #e7eef4;
+      --muted: #8d9dac;
+      --line: #2b3844;
+      --accent: #ff7059;
+      color-scheme: dark;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f151b;
+    --surface: #172029;
+    --ink: #e7eef4;
+    --muted: #8d9dac;
+    --line: #2b3844;
+    --accent: #ff7059;
+    color-scheme: dark;
+  }
+
+  * { box-sizing: border-box; }
+  html, body { margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--font-body);
+    font-size: 1rem;
+    line-height: 1.5;
+  }
+  main {
+    max-width: 760px;
+    margin: 0 auto;
+    padding: 28px 20px 48px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+  header { display: flex; flex-direction: column; gap: 4px; }
+  h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; text-wrap: balance; }
+  header p { margin: 0; color: var(--muted); max-width: 60ch; }
+
+  /* Reading stage */
+  .stage {
+    position: relative;
+    height: clamp(150px, 30vw, 210px);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    overflow: hidden;
+    cursor: pointer;
+  }
+  .rule {
+    position: absolute; left: 8%; right: 8%;
+    height: 2px; background: var(--ink);
+  }
+  .rule.top { top: 22%; }
+  .rule.bottom { bottom: 22%; }
+  .tick {
+    position: absolute; width: 2px; height: 9px;
+    background: var(--ink); left: 40%; margin-left: -1px;
+  }
+  .tick.top { top: 22%; }
+  .tick.bottom { bottom: 22%; }
+  .word {
+    position: absolute; top: 50%; left: 0;
+    transform: translateY(-50%);
+    white-space: nowrap;
+    font-size: clamp(2rem, 7.5vw, 3.25rem);
+    line-height: 1;
+    letter-spacing: 0.01em;
+  }
+  .word .pivot { color: var(--accent); font-weight: 700; }
+
+  /* Progress */
+  .progress { display: flex; flex-direction: column; gap: 6px; }
+  .progress input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); }
+  .readout {
+    display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    font-family: var(--font-mono); font-size: 0.8125rem; color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Controls */
+  .transport { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  button {
+    font: inherit; color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 9px 16px;
+    cursor: pointer;
+  }
+  button:hover { border-color: var(--muted); }
+  button.primary {
+    background: var(--ink); color: var(--bg); border-color: var(--ink);
+    font-weight: 700; min-width: 7.5em;
+  }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, .stage:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .keys { margin: 0 0 0 auto; font-size: 0.8125rem; color: var(--muted); }
+  kbd {
+    font-family: var(--font-mono); font-size: 0.75rem;
+    border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px;
+    background: var(--surface);
+  }
+
+  .settings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+  .field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+  .field label, .source label { font-size: 0.875rem; font-weight: 700; }
+  .field small { color: var(--muted); font-size: 0.75rem; }
+  input[type="number"], textarea {
+    font: inherit; color: var(--ink);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 8px 10px;
+    width: 100%;
+  }
+  input[type="number"] { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  .source { display: flex; flex-direction: column; gap: 6px; }
+  .source-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .source-head span { font-family: var(--font-mono); font-size: 0.8125rem; color: var(--muted); }
+  textarea { min-height: 190px; resize: vertical; line-height: 1.5; }
+
+  @media (max-width: 520px) {
+    .settings { grid-template-columns: 1fr; }
+    .keys { margin-left: 0; width: 100%; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>One-Word Speed Reader</h1>
+    <p>Paste text below, pick a speed, and press Start. Keep your eyes on the red letter.</p>
+  </header>
+
+  <div class="stage" id="stage" tabindex="0" role="button" aria-label="Reading display. Click to start or pause.">
+    <div class="rule top"></div><div class="tick top"></div>
+    <div class="word" id="word" aria-live="off"></div>
+    <div class="rule bottom"></div><div class="tick bottom"></div>
+  </div>
+
+  <div class="progress">
+    <input type="range" id="scrub" min="0" max="0" value="0" step="1" aria-label="Position in text">
+    <div class="readout">
+      <span id="count">Word 0 of 0</span>
+      <span id="remaining">0:00 left</span>
+    </div>
+  </div>
+
+  <div class="transport">
+    <button class="primary" id="toggle" type="button">Start</button>
+    <button id="back" type="button" aria-label="Back one sentence">← Sentence</button>
+    <button id="fwd" type="button" aria-label="Forward one sentence">Sentence →</button>
+    <button id="restart" type="button">Restart</button>
+    <p class="keys"><kbd>Space</kbd> start/pause · <kbd>←</kbd><kbd>→</kbd> sentence · <kbd>↑</kbd><kbd>↓</kbd> speed</p>
+  </div>
+
+  <div class="settings">
+    <div class="field">
+      <label for="wpm">Speed (WPM)</label>
+      <input type="number" id="wpm" min="50" max="1500" step="25" value="350" inputmode="numeric">
+      <small>Words per minute</small>
+    </div>
+    <div class="field">
+      <label for="stopPause">Pause for full stop</label>
+      <input type="number" id="stopPause" min="0" max="5" step="0.1" value="1.5" inputmode="decimal">
+      <small>Extra word-lengths after . ! ?</small>
+    </div>
+    <div class="field">
+      <label for="commaPause">Pause for comma</label>
+      <input type="number" id="commaPause" min="0" max="5" step="0.1" value="0.5" inputmode="decimal">
+      <small>Extra word-lengths after , ; :</small>
+    </div>
+  </div>
+
+  <div class="source">
+    <div class="source-head">
+      <label for="text">Paste text here</label>
+      <span id="total">0 words</span>
+    </div>
+    <textarea id="text" spellcheck="false"></textarea>
+    <div><button id="clear" type="button">Clear text</button></div>
+  </div>
+</main>
+
+<script>
+(function () {
+  var SAMPLE = "This is sample text. Replace it with your own.\n\n" +
+    "When you read a page, your eyes hop from word to word, and each hop takes time. " +
+    "This reader shows one word at a time in a fixed spot, so your eyes can stay still. " +
+    "The red letter sits a little left of the middle of each word, where most people recognise a word fastest. " +
+    "Keep your gaze on it and let the words come to you.\n\n" +
+    "Start near 300 words per minute. Once that feels easy, raise the speed in small steps. " +
+    "Longer pauses after full stops and commas give you a moment to take in each sentence.";
+
+  var $ = function (id) { return document.getElementById(id); };
+  var stage = $("stage"), wordEl = $("word"), scrub = $("scrub");
+  var countEl = $("count"), remEl = $("remaining"), totalEl = $("total");
+  var toggleBtn = $("toggle"), textEl = $("text");
+  var wpmEl = $("wpm"), stopEl = $("stopPause"), commaEl = $("commaPause");
+
+  var words = [];      // { t: text, stop: bool, comma: bool }
+  var cum = [0];       // cumulative weights, cum[i] = time units before word i
+  var i = 0, playing = false, finished = false, timer = null;
+
+  var STORE = "speed-reader-v1";
+  function load() {
+    try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch (e) { return {}; }
+  }
+  function save() {
+    try {
+      localStorage.setItem(STORE, JSON.stringify({
+        wpm: wpmEl.value, stop: stopEl.value, comma: commaEl.value,
+        text: textEl.value.length < 300000 ? textEl.value : undefined
+      }));
+    } catch (e) {}
+  }
+
+  function num(el, fallback) {
+    var v = parseFloat(el.value);
+    if (!isFinite(v)) return fallback;
+    return Math.min(parseFloat(el.max), Math.max(parseFloat(el.min), v));
+  }
+  function baseMs() { return 60000 / num(wpmEl, 350); }
+
+  function tokenize(text) {
+    var out = [], re = /\S+/g, m, last = 0;
+    while ((m = re.exec(text))) {
+      if (out.length && /\n\s*\n/.test(text.slice(last, m.index))) out[out.length - 1].stop = true;
+      var t = m[0];
+      out.push({
+        t: t,
+        stop: /[.!?…]["'”’)\]]*$/.test(t),
+        comma: /[,;:—–]["'”’)\]]*$/.test(t)
+      });
+      last = re.lastIndex;
+    }
+    return out;
+  }
+
+  function reweigh() {
+    var sp = num(stopEl, 1.5), cp = num(commaEl, 0.5);
+    cum = [0];
+    for (var k = 0; k < words.length; k++) {
+      var w = 1 + (words[k].stop ? sp : words[k].comma ? cp : 0);
+      cum.push(cum[k] + w);
+    }
+  }
+  function weight(k) { return cum[k + 1] - cum[k]; }
+
+  // Index of the letter the eye should rest on.
+  function pivotIndex(t) {
+    var lead = (t.match(/^[^A-Za-z0-9À-￿]*/) || [""])[0].length;
+    var core = t.slice(lead).replace(/[^A-Za-z0-9À-￿]+$/, "").length;
+    if (core === 0) return Math.min(lead, t.length - 1);
+    var p = core <= 1 ? 0 : core <= 5 ? 1 : core <= 9 ? 2 : core <= 13 ? 3 : 4;
+    return lead + p;
+  }
+
+  function fmt(ms) {
+    var s = Math.max(0, Math.round(ms / 1000));
+    return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
+  }
+
+  function place() {
+    var pivot = wordEl.querySelector(".pivot");
+    if (!pivot) return;
+    var W = stage.clientWidth, x = W * 0.4, pad = 10;
+    wordEl.style.fontSize = "";
+    var center = pivot.offsetLeft + pivot.offsetWidth / 2;
+    var fit = Math.min(1, (x - pad) / center, (W - x - pad) / (wordEl.offsetWidth - center));
+    if (fit < 1) {
+      wordEl.style.fontSize = (parseFloat(getComputedStyle(wordEl).fontSize) * fit) + "px";
+      center = pivot.offsetLeft + pivot.offsetWidth / 2;
+    }
+    wordEl.style.left = (x - center) + "px";
+  }
+
+  function render() {
+    wordEl.textContent = "";
+    if (words.length) {
+      var t = words[i].t, p = pivotIndex(t);
+      var a = document.createElement("span"), b = document.createElement("span"), c = document.createElement("span");
+      a.textContent = t.slice(0, p);
+      b.textContent = t.charAt(p); b.className = "pivot";
+      c.textContent = t.slice(p + 1);
+      wordEl.append(a, b, c);
+      place();
+    }
+    scrub.max = Math.max(0, words.length - 1);
+    scrub.value = i;
+    countEl.textContent = words.length ? "Word " + (i + 1) + " of " + words.length : "No text yet";
+    var left = finished ? 0 : (cum[words.length] - cum[i]) * baseMs();
+    remEl.textContent = fmt(left) + " left";
+    totalEl.textContent = words.length + (words.length === 1 ? " word" : " words") +
+      " · " + fmt(cum[words.length] * baseMs()) + " at this speed";
+    toggleBtn.textContent = playing ? "Pause" : (i > 0 && !finished ? "Resume" : "Start");
+  }
+
+  function step() {
+    render();
+    timer = setTimeout(function () {
+      if (i >= words.length - 1) { playing = false; finished = true; render(); return; }
+      i++; step();
+    }, weight(i) * baseMs());
+  }
+  function play() {
+    if (!words.length) { textEl.focus(); return; }
+    if (finished || i >= words.length - 1) { i = 0; }
+    finished = false; playing = true;
+    clearTimeout(timer); step();
+  }
+  function pause() { playing = false; clearTimeout(timer); render(); }
+  function toggle() { playing ? pause() : play(); }
+
+  function seek(k) {
+    i = Math.min(Math.max(0, k), Math.max(0, words.length - 1));
+    finished = false;
+    if (playing) { clearTimeout(timer); step(); } else render();
+  }
+  function sentenceStart(k) { return k === 0 || words[k - 1].stop; }
+  function back() {
+    var k = i;
+    // A few words in: go to this sentence's start. At the start: go to the previous one.
+    var steps = 0;
+    while (k > 0 && !sentenceStart(k)) { k--; steps++; }
+    if (steps < 3 && k > 0) { k--; while (k > 0 && !sentenceStart(k)) k--; }
+    seek(k);
+  }
+  function fwd() {
+    var k = i + 1;
+    while (k < words.length && !sentenceStart(k)) k++;
+    seek(Math.min(k, words.length - 1));
+  }
+
+  function setText() {
+    clearTimeout(timer); playing = false; finished = false; i = 0;
+    words = tokenize(textEl.value);
+    reweigh(); render(); save();
+  }
+  function settingsChanged() { reweigh(); render(); save(); }
+
+  // Wire up
+  toggleBtn.addEventListener("click", toggle);
+  stage.addEventListener("click", toggle);
+  $("back").addEventListener("click", back);
+  $("fwd").addEventListener("click", fwd);
+  $("restart").addEventListener("click", function () { pause(); seek(0); });
+  $("clear").addEventListener("click", function () { textEl.value = ""; setText(); textEl.focus(); });
+  scrub.addEventListener("input", function () { seek(parseInt(scrub.value, 10) || 0); });
+  textEl.addEventListener("input", setText);
+  [wpmEl, stopEl, commaEl].forEach(function (el) { el.addEventListener("input", settingsChanged); });
+  window.addEventListener("resize", place);
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(place);
+
+  document.addEventListener("keydown", function (e) {
+    var tag = e.target.tagName;
+    if (tag === "TEXTAREA" || tag === "INPUT" || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === " " || e.key === "Enter") {
+      if (tag === "BUTTON" && e.target !== toggleBtn) return;
+      e.preventDefault(); toggle();
+    } else if (e.key === "ArrowLeft") { e.preventDefault(); back(); }
+    else if (e.key === "ArrowRight") { e.preventDefault(); fwd(); }
+    else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      wpmEl.value = Math.min(1500, Math.max(50, num(wpmEl, 350) + (e.key === "ArrowUp" ? 25 : -25)));
+      settingsChanged();
+    }
+  });
+
+  // Start in a working state
+  var saved = load();
+  if (saved.wpm) wpmEl.value = saved.wpm;
+  if (saved.stop) stopEl.value = saved.stop;
+  if (saved.comma) commaEl.value = saved.comma;
+  textEl.value = typeof saved.text === "string" && saved.text.trim() ? saved.text : SAMPLE;
+  words = tokenize(textEl.value);
+  reweigh(); render();
+})();
+</script>
+</body>
+</html>
